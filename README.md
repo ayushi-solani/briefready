@@ -1,4 +1,4 @@
-# BriefReady (Team CodeOfDuty)
+# BriefReady (CodeOfDuty)
 Turns a pasted project request into an editable, evidence-backed brief.
 
 ## Run
@@ -23,8 +23,7 @@ Browser (React) -> POST /api/analyse (Spring Boot) -> Gemini API -> Validator.ja
 Google Gemini API (model alias `gemini-flash-latest`, override with `GEMINI_MODEL`), Spring Boot 3.5.0, React 18.3.1, Babel standalone 7.26.4, cdnjs. No datasets or templates.
 AI assistance: an AI assistant (Claude) helped draft the code and documentation.
 
-## Contribution
-Ayushi Solani (solo): TO ADD what you did yourself (testing, changes, deployment).
+
 
 ## Known limitations
 Verbatim quotes do not guarantee correct interpretation. The vague-word list is small. No rate limiting.
