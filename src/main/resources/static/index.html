@@ -1,0 +1,99 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BriefReady</title>
+    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;800&family=Source+Serif+4:wght@400;600&display=swap" rel="stylesheet">
+    <style>
+        :root{--ink:#14213d;--paper:#eef2f7;--green:#b9f2d0;--yellow:#ffe45c;--pink:#ffc2d1}
+        *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 'Bricolage Grotesque',system-ui,sans-serif}
+        main{max-width:1180px;margin:auto;padding:24px 16px}
+        h1{font-size:clamp(2rem,5vw,3.6rem);line-height:1.1;font-weight:800;margin:8px 0}h2{margin:0 0 10px}
+        .hl{background:linear-gradient(transparent 55%,var(--yellow) 55%)}
+        .sheet{background:#fff;border:2px solid var(--ink);border-radius:6px;padding:20px;box-shadow:6px 6px 0 var(--ink);margin:0 0 24px}
+        textarea,input,select{width:100%;font:inherit;color:inherit;padding:10px;border:1px solid #9aa6bd;border-radius:4px;background:#fff}
+        button{font:inherit;font-weight:500;color:var(--ink);background:#fff;border:2px solid var(--ink);border-radius:4px;padding:7px 14px;margin:8px 8px 0 0;cursor:pointer}
+        button.main,button.on{background:var(--ink);color:#fff}button:disabled{opacity:.45}:focus-visible{outline:3px solid #2f6fed;outline-offset:2px}
+        .cols{display:grid;grid-template-columns:2fr 3fr;gap:24px;align-items:start}.letter{position:sticky;top:12px}
+        .doc{font:1.2rem/2 'Source Serif 4',Georgia,serif;white-space:pre-wrap;overflow-wrap:anywhere}
+        mark{color:inherit;cursor:pointer;padding:2px 0}mark.Confirmed{background:var(--green)}mark.Unclear{background:var(--yellow)}mark.Missing{background:var(--pink)}mark.sel{outline:2px solid var(--ink)}
+        progress{width:100%;height:10px;accent-color:var(--ink)}
+        .item{border-top:1px solid #d5dbe8;padding:12px 0}.item select{width:auto;font-weight:600;border:0}.item input{font-family:'Source Serif 4',Georgia,serif}
+        .Confirmed>select{background:var(--green)}.Unclear>select{background:var(--yellow)}.Missing>select{background:var(--pink)}
+        pre{white-space:pre-wrap;font:1.05rem/1.7 'Source Serif 4',Georgia,serif}
+        @media(max-width:800px){.cols{grid-template-columns:1fr}.letter{position:static}}
+        .shell{display:grid;grid-template-columns:250px minmax(0,1fr);min-height:100vh}
+        .side{background:#fff;border-right:2px solid var(--ink);padding:16px;position:sticky;top:0;height:100vh;overflow:auto}
+        .chat{display:flex;gap:4px;align-items:stretch}.chat button{margin:6px 0 0}.chat .open{flex:1;min-width:0;text-align:left;border-color:#d5dbe8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chat .open.on{border-color:var(--ink)}
+        .chat .open small{display:block}
+        @media(max-width:1100px){.cols{grid-template-columns:1fr}.letter{position:static}}
+        @media(max-width:700px){.shell{grid-template-columns:1fr}.side{position:static;height:auto;max-height:35vh;border-right:0;border-bottom:2px solid var(--ink)}}
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.4/babel.min.js"></script></head><body><div id="root"></div>
+<script type="text/babel">
+    const {useState,useEffect}=React;
+    const load=()=>{try{return JSON.parse(localStorage.getItem('projects'))||[]}catch{return[]}};
+    const TOPICS=[['Deadline','deadline'],['Pages','pages'],['Features','features'],['Content','content'],['Definition of done','definition_of_done'],['Other','other']];
+    const SAMPLES={Bakery:'Build a modern website for my bakery with a menu page and a contact form. No online payments. I will provide the photos. Need it by 15 January.',Vague:'Need a simple app for my business ASAP.'};
+    function App(){
+        const [projects,setProjects]=useState(load),[cur,setCur]=useState(null),[text,setText]=useState(''),[msg,setMsg]=useState(''),[busy,setBusy]=useState(false),[hit,setHit]=useState(null),[filter,setFilter]=useState('All'),[tab,setTab]=useState('Review');
+        useEffect(()=>{try{localStorage.setItem('projects',JSON.stringify(projects))}catch{setMsg('Could not save in this browser.')}},[projects]);
+        const p=projects.find(x=>x.id===cur);
+        const update=c=>setProjects(ps=>ps.map(x=>x.id===cur?{...x,...c}:x));
+        const edit=(i,c)=>update({items:p.items.map((x,n)=>n===i?{...x,...c}:x)});
+        const open=id=>{setCur(id);setHit(null);setFilter('All');setMsg('')};
+        async function analyse(){
+            setBusy(true);setMsg('Analysing. This can take a minute.');
+            try{
+                const r=await fetch('/api/analyse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({request:text})});
+                const d=await r.json();if(!r.ok)throw new Error(d.error);
+                const id=Date.now();setProjects(ps=>[{id,request:text.trim(),items:d,brief:null},...ps]);open(id);
+            }catch(e){setMsg(e.message)}
+            setBusy(false);
+        }
+        const ok=t=>p.items.filter(i=>i.topic===t&&i.status==='Confirmed');
+        const auto=()=>TOPICS.map(([n,t])=>n+':\n'+(ok(t).map(i=>'- '+i.text).join('\n')||'- To be confirmed')).join('\n\n');
+        const checklist=()=>[...ok('pages'),...ok('features')].map(i=>'[ ] '+i.text).join('\n')||'To be confirmed';
+        const rank=t=>TOPICS.findIndex(x=>x[1]===t);
+        const questions=()=>p.items.filter(i=>i.status!=='Confirmed').sort((a,b)=>rank(a.topic)-rank(b.topic)).slice(0,7)
+            .map((i,n)=>(n+1)+'. '+(i.status==='Missing'&&!i.text.startsWith('To check')?i.text:'Could you clarify: '+i.text.replace('To check: ','')+'?')).join('\n')||'No open questions.';
+        const copy=s=>navigator.clipboard.writeText(s).then(()=>setMsg('Copied.'),()=>setMsg('Copy failed.'));
+        const download=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['PROJECT BRIEF\n\n'+(p.brief??auto())+'\n\nCHECKLIST\n'+checklist()+'\n\nQUESTIONS\n'+questions()]));a.download='brief.txt';a.click()};
+        const remove=(id=cur)=>{if(confirm('Delete this saved request?')){setProjects(ps=>ps.filter(x=>x.id!==id));if(id===cur)open(null)}};
+        const marked=()=>{const out=[];let pos=0;p.items.map((i,n)=>({...i,n})).filter(i=>i.start>=0).sort((a,b)=>a.start-b.start).forEach(i=>{const end=i.start+i.quote.length;if(end<=pos)return;const from=Math.max(pos,i.start);out.push(p.request.slice(pos,from),<mark key={i.n} tabIndex="0" role="button" className={i.status+(hit===i.n?' sel':'')} onClick={()=>pick(i.n)} onKeyDown={e=>e.key==='Enter'&&pick(i.n)}>{p.request.slice(from,end)}</mark>);pos=end});out.push(p.request.slice(pos));return out};
+        const pick=n=>{setHit(n);setTab('Review');setFilter('All');setTimeout(()=>document.getElementById('item'+n)?.scrollIntoView({block:'center'}),50)};
+        const score=p?TOPICS.slice(0,5).filter(([,t])=>ok(t).length).length*20:0;
+        return <div className="shell">
+            <nav className="side" aria-label="Previous requests"><h2>BriefReady</h2>
+                <button className="main" disabled={busy} onClick={()=>{open(null);setText('')}}>New request</button>
+                <h3>Previous requests</h3>{!projects.length&&<p>Analysed requests appear here.</p>}
+                {projects.map(x=><div className="chat" key={x.id}>
+                    <button className={'open'+(x.id===cur?' on main':'')} aria-current={x.id===cur} onClick={()=>{open(x.id);setText(x.request)}}>{x.request}<small>{new Date(x.id).toLocaleDateString()}</small></button>
+                    <button aria-label={'Delete '+x.request.slice(0,40)} onClick={()=>remove(x.id)}>×</button></div>)}
+            </nav>
+            <main>
+                <header><h1>“Build a <span className="hl">modern</span> website <span className="hl">quickly</span>.”</h1><p>What does that mean? BriefReady shows what your client said, what is unclear and what to ask next.</p></header>
+                <section className="sheet">
+                    <textarea rows="4" maxLength="5000" value={text} onChange={e=>setText(e.target.value)} placeholder="Paste the client request here" aria-label="Client request"/>
+                    <small>{text.length}/5000. Text is sent to Google Gemini, so do not paste confidential details.</small><br/>
+                    <button className="main" onClick={analyse} disabled={busy||!text.trim()}>{busy?'Analysing...':'Analyse request'}</button>
+                    {Object.entries(SAMPLES).map(([n,v])=><button key={n} onClick={()=>setText(v)}>Sample: {n}</button>)}
+                    <p role="status">{msg}</p>
+                </section>
+                {p&&<div className="cols">
+                    <div className="letter"><section className="sheet"><h2>What the client wrote</h2><div className="doc">{marked()}</div><small>Green is confirmed and yellow is unclear. Select a highlight to find its point.</small></section>
+                        <section className="sheet"><h2>{score}% ready</h2><progress max="100" value={score} aria-label="Readiness"/><small>Key topics with at least one confirmed point.</small><br/><button onClick={download}>Download brief</button><button onClick={()=>remove()}>Delete project</button></section></div>
+                    <section className="sheet">
+                        {['Review','Brief','Checklist','Questions'].map(t=><button key={t} className={tab===t?'on':''} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}
+                        <hr/>
+                        {tab==='Review'&&<>{['All','Confirmed','Unclear','Missing'].map(f=><button key={f} className={filter===f?'on':''} onClick={()=>setFilter(f)}>{f} ({p.items.filter(i=>f==='All'||i.status===f).length})</button>)}
+                            {p.items.map((i,n)=>(filter==='All'||i.status===filter)&&<div id={'item'+n} className={'item '+i.status} key={p.id+'-'+n}>
+                                <select aria-label="Status" value={i.status} onChange={e=>edit(n,{status:e.target.value})}>{['Confirmed','Unclear','Missing'].map(v=><option key={v} disabled={v==='Confirmed'&&i.start<0}>{v}</option>)}</select> {i.topic.replaceAll('_',' ')}{hit===n&&<b> (selected)</b>}
+                                <input aria-label="Item text" value={i.text} onChange={e=>edit(n,{text:e.target.value})}/>
+                                {i.quote&&<small>Client wrote: “{i.quote}”</small>}</div>)}</>}
+                        {tab==='Brief'&&<><textarea rows="18" aria-label="Brief" value={p.brief??auto()} onChange={e=>update({brief:e.target.value})}/><button onClick={()=>copy(p.brief??auto())}>Copy brief</button>{p.brief!=null&&<button onClick={()=>update({brief:null})}>Rebuild from items (discards your text)</button>}</>}
+                        {tab==='Checklist'&&<><pre>{checklist()}</pre><button onClick={()=>copy(checklist())}>Copy checklist</button></>}
+                        {tab==='Questions'&&<><pre>{questions()}</pre><button onClick={()=>copy(questions())}>Copy questions</button></>}
+                    </section>
+                </div>}
+            </main></div>}
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script></body></html>
