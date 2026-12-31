@@ -10,7 +10,7 @@
         textarea,input,select{width:100%;font:inherit;color:inherit;padding:10px;border:1px solid #9aa6bd;border-radius:4px;background:#fff}
         button{font:inherit;font-weight:500;color:var(--ink);background:#fff;border:2px solid var(--ink);border-radius:4px;padding:7px 14px;margin:8px 8px 0 0;cursor:pointer}
         button.main,button.on{background:var(--ink);color:#fff}button:disabled{opacity:.45}:focus-visible{outline:3px solid #2f6fed;outline-offset:2px}
-        .cols{display:grid;grid-template-columns:2fr 3fr;gap:24px;align-items:start}.letter{position:sticky;top:12px}
+        .cols{display:grid;grid-template-columns:2fr 3fr;gap:24px;align-items:start}.letter{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}
         .doc{font:1.2rem/2 'Source Serif 4',Georgia,serif;white-space:pre-wrap;overflow-wrap:anywhere}
         mark{color:inherit;cursor:pointer;padding:2px 0}mark.Confirmed{background:var(--green)}mark.Unclear{background:var(--yellow)}mark.Missing{background:var(--pink)}mark.sel{outline:2px solid var(--ink)}
         progress{width:100%;height:10px;accent-color:var(--ink)}
@@ -24,6 +24,8 @@
         .chat .open small{display:block}
         @media(max-width:1100px){.cols{grid-template-columns:1fr}.letter{position:static}}
         @media(max-width:700px){.shell{grid-template-columns:1fr}.side{position:static;height:auto;max-height:35vh;border-right:0;border-bottom:2px solid var(--ink)}}
+        .q{border-top:1px solid #d5dbe8;padding:12px 0}.q input[type=checkbox]{width:auto;margin-right:8px}
+        .print{display:none}@media print{.side,main>*:not(.print){display:none!important}.shell{display:block}.print{display:block}body{background:#fff}}
     </style>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
@@ -49,16 +51,38 @@
             }catch(e){setMsg(e.message)}
             setBusy(false);
         }
+        const addReply=async e=>{
+            e.preventDefault();const form=e.target,reply=form.elements.r.value.trim();if(!reply)return;
+            const id=p.id,head=p.request+'\n\n--- Client reply ---\n';setBusy(true);setMsg('Analysing the reply...');
+            try{
+                const res=await fetch('/api/analyse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({request:reply})});
+                const d=await res.json();if(!res.ok)throw new Error(d.error);
+                const fresh=d.filter(i=>i.start>=0).map(i=>({...i,start:i.start+head.length}));
+                setProjects(ps=>ps.map(x=>{if(x.id!==id)return x;
+                    const clash=fresh.some(f=>f.topic==='deadline'&&x.items.some(o=>o.topic==='deadline'&&o.status==='Confirmed'&&o.text.toLowerCase()!==f.text.toLowerCase()));
+                    const old=x.items.filter(o=>!(o.status==='Missing'&&o.start<0&&!o.text.startsWith('To check')&&fresh.some(f=>f.topic===o.topic)));
+                    const items=[...old,...fresh].map(i=>clash&&i.topic==='deadline'&&!i.answer&&i.start>=0?{...i,status:'Unclear'}:i);
+                    return {...x,request:head+reply,items,stale:x.brief!=null}}));
+                form.reset();setHit(null);setMsg('Reply added. Check for points that contradict earlier ones.');
+            }catch(err){setMsg(err.message)}
+            setBusy(false);
+        };
         const ok=t=>p.items.filter(i=>i.topic===t&&i.status==='Confirmed');
-        const auto=()=>TOPICS.map(([n,t])=>n+':\n'+(ok(t).map(i=>'- '+i.text).join('\n')||'- To be confirmed')).join('\n\n');
-        const checklist=()=>[...ok('pages'),...ok('features')].map(i=>'[ ] '+i.text).join('\n')||'To be confirmed';
+        const line=i=>i.answer?(i.text.startsWith('Define ')?i.text.slice(7)+': ':'')+i.answer+' (added from client answer)':i.text;
+        const auto=()=>TOPICS.map(([n,t])=>n+':\n'+(ok(t).map(i=>'- '+line(i)).join('\n')||'- To be confirmed')).join('\n\n');
+        const checklist=()=>[...ok('pages'),...ok('features')].map(i=>'[ ] '+line(i)).join('\n')||'To be confirmed';
         const rank=t=>TOPICS.findIndex(x=>x[1]===t);
-        const questions=()=>p.items.filter(i=>i.status!=='Confirmed').sort((a,b)=>rank(a.topic)-rank(b.topic)).slice(0,7)
-            .map((i,n)=>(n+1)+'. '+(i.status==='Missing'&&!i.text.startsWith('To check')?i.text:'Could you clarify: '+i.text.replace('To check: ','')+'?')).join('\n')||'No open questions.';
+        const ask=i=>i.q??(i.status==='Missing'&&!i.text.startsWith('To check')?i.text:'Could you clarify: '+i.text.replace('To check: ','')+'?');
+        const pending=()=>p.items.map((i,n)=>({...i,n})).filter(i=>i.status!=='Confirmed').sort((a,b)=>(a.ord??rank(a.topic)*100+a.n)-(b.ord??rank(b.topic)*100+b.n)).map((i,k)=>({...i,on:i.pick??k<7}));
+        const questions=()=>pending().filter(i=>i.on).map((i,k)=>(k+1)+'. '+ask(i)).join('\n')||'No questions selected.';
+        const message=kind=>kind==='email'?'Subject: A few questions about your project\n\nHello,\n\nThank you for sharing your request. Before I begin, could you please confirm the following?\n\n'+questions()+'\n\nKind regards':'Hi! A few quick questions before I start:\n'+questions()+'\nThank you!';
+        const move=(k,d)=>{const l=pending();if(!l[k+d])return;[l[k],l[k+d]]=[l[k+d],l[k]];update({items:p.items.map((x,n)=>{const at=l.findIndex(y=>y.n===n);return at<0?x:{...x,ord:at,pick:l[at].on}})})};
+        const answer=(n,value)=>{const a=value.trim();if(a)update({items:p.items.map((x,m)=>m===n?{...x,answer:a,prev:x.status,status:'Confirmed'}:x),stale:p.brief!=null})};
+        const undo=n=>update({items:p.items.map((x,m)=>m===n?{...x,answer:undefined,status:x.prev,prev:undefined}:x),stale:p.brief!=null});
         const copy=s=>navigator.clipboard.writeText(s).then(()=>setMsg('Copied.'),()=>setMsg('Copy failed.'));
         const download=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['PROJECT BRIEF\n\n'+(p.brief??auto())+'\n\nCHECKLIST\n'+checklist()+'\n\nQUESTIONS\n'+questions()]));a.download='brief.txt';a.click()};
         const remove=(id=cur)=>{if(confirm('Delete this saved request?')){setProjects(ps=>ps.filter(x=>x.id!==id));if(id===cur)open(null)}};
-        const marked=()=>{const out=[];let pos=0;p.items.map((i,n)=>({...i,n})).filter(i=>i.start>=0).sort((a,b)=>a.start-b.start).forEach(i=>{const end=i.start+i.quote.length;if(end<=pos)return;const from=Math.max(pos,i.start);out.push(p.request.slice(pos,from),<mark key={i.n} tabIndex="0" role="button" className={i.status+(hit===i.n?' sel':'')} onClick={()=>pick(i.n)} onKeyDown={e=>e.key==='Enter'&&pick(i.n)}>{p.request.slice(from,end)}</mark>);pos=end});out.push(p.request.slice(pos));return out};
+        const marked=()=>{const out=[];let pos=0;p.items.map((i,n)=>({...i,n})).filter(i=>i.start>=0).sort((a,b)=>a.start-b.start).forEach(i=>{const end=i.start+i.quote.length;if(end<=pos)return;const from=Math.max(pos,i.start);out.push(p.request.slice(pos,from),<mark key={i.n} tabIndex="0" role="button" className={(i.prev??i.status)+(hit===i.n?' sel':'')} onClick={()=>pick(i.n)} onKeyDown={e=>e.key==='Enter'&&pick(i.n)}>{p.request.slice(from,end)}</mark>);pos=end});out.push(p.request.slice(pos));return out};
         const pick=n=>{setHit(n);setTab('Review');setFilter('All');setTimeout(()=>document.getElementById('item'+n)?.scrollIntoView({block:'center'}),50)};
         const score=p?TOPICS.slice(0,5).filter(([,t])=>ok(t).length).length*20:0;
         return <div className="shell">
@@ -66,8 +90,8 @@
                 <button className="main" disabled={busy} onClick={()=>{open(null);setText('')}}>New request</button>
                 <h3>Previous requests</h3>{!projects.length&&<p>Analysed requests appear here.</p>}
                 {projects.map(x=><div className="chat" key={x.id}>
-                    <button className={'open'+(x.id===cur?' on main':'')} aria-current={x.id===cur} onClick={()=>{open(x.id);setText(x.request)}}>{x.request}<small>{new Date(x.id).toLocaleDateString()}</small></button>
-                    <button aria-label={'Delete '+x.request.slice(0,40)} onClick={()=>remove(x.id)}>×</button></div>)}
+                    <button className={'open'+(x.id===cur?' on main':'')} aria-current={x.id===cur} onClick={()=>{open(x.id);setText('')}}>{x.name||x.request}<small>{new Date(x.id).toLocaleDateString()}</small></button>
+                    <button aria-label={'Delete '+(x.name||x.request.slice(0,40))} onClick={()=>remove(x.id)}>×</button></div>)}
             </nav>
             <main>
                 <header><h1>“Build a <span className="hl">modern</span> website <span className="hl">quickly</span>.”</h1><p>What does that mean? BriefReady shows what your client said, what is unclear and what to ask next.</p></header>
@@ -78,22 +102,33 @@
                     {Object.entries(SAMPLES).map(([n,v])=><button key={n} onClick={()=>setText(v)}>Sample: {n}</button>)}
                     <p role="status">{msg}</p>
                 </section>
+                {p&&<input key={'name'+p.id} aria-label="Project name" placeholder="Name this project, e.g. Bakery website" maxLength="60" value={p.name||''} onChange={e=>update({name:e.target.value})} style={{marginBottom:16,fontSize:'1.4rem',fontWeight:800}}/>}
                 {p&&<div className="cols">
-                    <div className="letter"><section className="sheet"><h2>What the client wrote</h2><div className="doc">{marked()}</div><small>Green is confirmed and yellow is unclear. Select a highlight to find its point.</small></section>
+                    <div className="letter" key={p.id}><section className="sheet"><h2>What the client wrote</h2><div className="doc">{marked()}</div><small>Green is confirmed and yellow is unclear. Select a highlight to find its point.</small>
+                        <form onSubmit={addReply}><textarea name="r" rows="3" maxLength="5000" aria-label="Client reply" placeholder="Paste the client's reply here"/><button className="main" disabled={busy}>Add client reply</button></form><p role="status">{msg}</p></section>
                         <section className="sheet"><h2>{score}% ready</h2><progress max="100" value={score} aria-label="Readiness"/><small>Key topics with at least one confirmed point.</small><br/><button onClick={download}>Download brief</button><button onClick={()=>remove()}>Delete project</button></section></div>
                     <section className="sheet">
                         {['Review','Brief','Checklist','Questions'].map(t=><button key={t} className={tab===t?'on':''} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}
                         <hr/>
                         {tab==='Review'&&<>{['All','Confirmed','Unclear','Missing'].map(f=><button key={f} className={filter===f?'on':''} onClick={()=>setFilter(f)}>{f} ({p.items.filter(i=>f==='All'||i.status===f).length})</button>)}
                             {p.items.map((i,n)=>(filter==='All'||i.status===filter)&&<div id={'item'+n} className={'item '+i.status} key={p.id+'-'+n}>
-                                <select aria-label="Status" value={i.status} onChange={e=>edit(n,{status:e.target.value})}>{['Confirmed','Unclear','Missing'].map(v=><option key={v} disabled={v==='Confirmed'&&i.start<0}>{v}</option>)}</select> {i.topic.replaceAll('_',' ')}{hit===n&&<b> (selected)</b>}
+                                <select aria-label="Status" disabled={!!i.answer} value={i.status} onChange={e=>edit(n,{status:e.target.value})}>{['Confirmed','Unclear','Missing'].map(v=><option key={v} disabled={v==='Confirmed'&&i.start<0&&!i.answer}>{v}</option>)}</select> {i.topic.replaceAll('_',' ')}{hit===n&&<b> (selected)</b>}
                                 <input aria-label="Item text" value={i.text} onChange={e=>edit(n,{text:e.target.value})}/>
+                                {i.answer&&<small>Added from client answer: {i.answer}. </small>}
                                 {i.quote&&<small>Client wrote: “{i.quote}”</small>}</div>)}</>}
-                        {tab==='Brief'&&<><textarea rows="18" aria-label="Brief" value={p.brief??auto()} onChange={e=>update({brief:e.target.value})}/><button onClick={()=>copy(p.brief??auto())}>Copy brief</button>{p.brief!=null&&<button onClick={()=>update({brief:null})}>Rebuild from items (discards your text)</button>}</>}
+                        {tab==='Brief'&&<>{p.stale&&p.brief!=null&&<p role="alert">Answers have changed. Rebuild to include them.</p>}<button onClick={()=>window.print()}>Print / Save as PDF</button><textarea rows="18" aria-label="Brief" value={p.brief??auto()} onChange={e=>update({brief:e.target.value})}/><button onClick={()=>copy(p.brief??auto())}>Copy brief</button>{p.brief!=null&&<button onClick={()=>update({brief:null,stale:false})}>Rebuild from items (discards your text)</button>}</>}
                         {tab==='Checklist'&&<><pre>{checklist()}</pre><button onClick={()=>copy(checklist())}>Copy checklist</button></>}
-                        {tab==='Questions'&&<><pre>{questions()}</pre><button onClick={()=>copy(questions())}>Copy questions</button></>}
+                        {tab==='Questions'&&<>{pending().map((i,k)=><div className="q" key={p.id+'-'+i.n}>
+                            <label><input type="checkbox" checked={i.on} onChange={e=>edit(i.n,{pick:e.target.checked})}/>Include in message</label>
+                            <input aria-label="Question" value={ask(i)} onChange={e=>edit(i.n,{q:e.target.value})}/>
+                            <button aria-label="Move up" disabled={!k} onClick={()=>move(k,-1)}>↑</button><button aria-label="Move down" disabled={k===pending().length-1} onClick={()=>move(k,1)}>↓</button>
+                            <form onSubmit={e=>{e.preventDefault();answer(i.n,e.target.elements.a.value)}}><input name="a" aria-label="Client answer" placeholder="Type the client's answer"/><button>Save answer</button></form></div>)}
+                            {p.items.some(i=>i.answer)&&<><h3>Answered</h3>{p.items.map((i,n)=>i.answer&&<div className="q" key={n}>{line(i)} <button onClick={()=>undo(n)}>Undo</button></div>)}</>}
+                            <h3>WhatsApp message</h3><pre>{message('chat')}</pre><button onClick={()=>copy(message('chat'))}>Copy message</button>
+                            <h3>Email</h3><pre>{message('email')}</pre><button onClick={()=>copy(message('email'))}>Copy email</button></>}
                     </section>
                 </div>}
+                {p&&<div className="print"><h2>{p.name||'Project brief'}</h2><pre>{p.brief??auto()}</pre><h2>Checklist</h2><pre>{checklist()}</pre></div>}
             </main></div>}
     ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
 </script></body></html>
